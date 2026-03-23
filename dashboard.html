@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Japan Inbound Immigration Dashboard (1950–2005)</title>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<script src="https://d3js.org/topojson.v3.min.js"></script>
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+body{background:#1a1a2e;color:#e0e0e0;font-family:'Segoe UI',system-ui,sans-serif;padding:20px}
+h1{text-align:center;font-size:1.8rem;margin-bottom:8px;background:linear-gradient(90deg,#e94560,#0f3460);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.subtitle{text-align:center;color:#888;margin-bottom:20px;font-size:.9rem}
+.kpi-row{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin-bottom:20px}
+.kpi-card{background:linear-gradient(135deg,#16213e,#0f3460);border-radius:12px;padding:20px;text-align:center;border:1px solid #1a3a6a;transition:transform .2s}
+.kpi-card:hover{transform:translateY(-3px)}
+.kpi-label{font-size:.75rem;text-transform:uppercase;letter-spacing:1px;color:#7a8ba8;margin-bottom:6px}
+.kpi-value{font-size:1.6rem;font-weight:700;color:#e94560}
+.kpi-value.positive{color:#45e9a5}
+.kpi-value.negative{color:#e94560}
+.kpi-sub{font-size:.8rem;color:#aaa;margin-top:4px}
+.slider-container{text-align:center;margin-bottom:20px;background:#16213e;padding:16px;border-radius:12px;border:1px solid #1a3a6a}
+.slider-container label{font-size:.9rem;color:#7a8ba8;margin-right:10px}
+#yearSlider{width:60%;accent-color:#e94560;cursor:pointer}
+#yearDisplay{font-size:1.3rem;font-weight:700;color:#e94560;margin-left:10px}
+.charts-grid{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-bottom:20px}
+.chart-box{background:#16213e;border-radius:12px;padding:16px;border:1px solid #1a3a6a;overflow:hidden}
+.chart-box h3{font-size:.95rem;color:#ccc;margin-bottom:10px;text-align:center}
+.chart-box.full{grid-column:1/-1}
+svg{display:block;margin:0 auto}
+.tooltip{position:absolute;background:rgba(15,52,96,.95);border:1px solid #e94560;border-radius:8px;padding:10px 14px;font-size:.8rem;color:#e0e0e0;pointer-events:none;opacity:0;transition:opacity .15s;z-index:100;backdrop-filter:blur(4px)}
+.axis text{fill:#b0b8c8;font-size:11px}
+.axis line,.axis path{stroke:#444}
+.brush .selection{fill:#e94560;fill-opacity:.15;stroke:#e94560}
+.region-legend{display:flex;justify-content:center;flex-wrap:wrap;gap:12px;margin-top:8px}
+.legend-item{display:flex;align-items:center;gap:5px;cursor:pointer;font-size:.8rem;padding:4px 8px;border-radius:6px;transition:background .2s}
+.legend-item:hover{background:rgba(255,255,255,.08)}
+.legend-item.active{background:rgba(233,69,96,.25);border:1px solid rgba(233,69,96,.5)}
+.legend-swatch{width:14px;height:14px;border-radius:3px}
+.region-filter-note{text-align:center;font-size:.75rem;color:#e94560;margin-top:4px;min-height:16px}
+.year-marker{stroke:#e94560;stroke-width:1.5;stroke-dasharray:4,3;opacity:.8}
+.year-marker-dot{fill:#e94560;stroke:#fff;stroke-width:2}
+.brush-separator{stroke:#333;stroke-width:1}
+.layer-hover{transition:opacity .15s}
+@media(max-width:900px){.charts-grid{grid-template-columns:1fr}.kpi-row{grid-template-columns:repeat(2,1fr)}}
+</style>
+</head>
+<body>
+<h1>🇯🇵 Japan Inbound Immigration Dashboard</h1>
+<p class="subtitle">Tracking international visitors from 1950 to 2005</p>
+<div class="kpi-row">
+  <div class="kpi-card"><div class="kpi-label">Total Visitors</div><div class="kpi-value" id="kpiTotal">—</div><div class="kpi-sub" id="kpiTotalSub"></div></div>
+  <div class="kpi-card"><div class="kpi-label">Top Region</div><div class="kpi-value" id="kpiRegion">—</div><div class="kpi-sub" id="kpiRegionSub"></div></div>
+  <div class="kpi-card"><div class="kpi-label">Top Country</div><div class="kpi-value" id="kpiCountry">—</div><div class="kpi-sub" id="kpiCountrySub"></div></div>
+  <div class="kpi-card"><div class="kpi-label">YoY Change</div><div class="kpi-value" id="kpiYoY">—</div><div class="kpi-sub" id="kpiYoYSub"></div></div>
+</div>
+<div class="slider-container">
+  <label for="yearSlider">Select Year:</label>
+  <input type="range" id="yearSlider" min="1950" max="2005" value="2005" step="1">
+  <span id="yearDisplay">2005</span>
+</div>
+<div class="charts-grid">
+  <div class="chart-box"><h3>📈 Total Inbound Visitors Over Time</h3><div id="lineChart"></div></div>
+  <div class="chart-box"><h3>📊 Regional Breakdown (Stacked Area)</h3><div id="stackedChart"></div><div class="region-legend" id="regionLegend"></div><div class="region-filter-note" id="filterNote"></div></div>
+  <div class="chart-box"><h3>🗺️ World Map — Visitor Count by Country</h3><div id="mapChart"></div></div>
+  <div class="chart-box"><h3>🏆 Top 10 Source Countries</h3><div id="barChart"></div></div>
+</div>
+<div class="tooltip" id="tooltip"></div>
+<script>
+
+const regionCols = {asia:'Asia',europe:'Europe',africa:'Africa',north_america:'North America',south_america:'South America',oceania:'Oceania'};
+const regionColors = {Asia:'#e94560',Europe:'#0f3460',Africa:'#e9b945',NorthAmerica:'#45e9a5',SouthAmerica:'#9b59b6',Oceania:'#3498db'};
+const regionColorKeys = {'Asia':'#e94560','Europe':'#4a90d9','Africa':'#e9b945','North America':'#45e9a5','South America':'#9b59b6','Oceania':'#3498db'};
+const countryToRegion = {};
+const regionCountryMap = {
+  asia:['afghanistan','united_arab_emirates','myanmar','bahrain','bhutan','bangladesh','brunei','cambodia','sri_lanka','china','taiwan','china_hong_kong','china_other','cyprus','timor_leste','india','indonesia','iran','iraq','israel','jordan','south_korea','north_korea','kuwait','laos','lebanon','malaysia','mongolia','oman','maldives','nepal','pakistan','philippines','qatar','saudi_arabia','syria','singapore','thailand','turkey','vietnam','yemen'],
+  europe:['albania','austria','belgium','bulgaria','belarus','croatia','czechoslovakia','czechia','denmark','estonia','finland','france','germany','greece','hungary','iceland','ireland','italy','kyrgyzstan','kazakhstan','liechtenstein','luxembourg','latvia','lithuania','monaco','malta','moldova','north_macedonia','netherlands','norway','poland','portugal','romania','russia','san_marino','spain','sweden','switzerland','turkmenistan','tajikistan','united_kingdom','united_kingdom_hong_kong','ukraine','uzbekistan','vatican_city','yugoslavia','armenia','azerbaijan','andorra','georgia_country','slovenia','slovakia','bosnia_and_herzegovina','serbia_and_montenegro'],
+  africa:['algeria','burundi','botswana','cameroon','central_african_republic','chad','republic_of_the_congo','democratic_republic_of_the_congo','cape_verde','comoros','benin','djibouti','ethiopia','equatorial_guinea','eritrea','gabon','ghana','guinea','gambia','guinea_bissau','cote_d_ivoire','kenya','liberia','libya','lesotho','madagascar','mali','mauritania','morocco','malawi','mauritius','mozambique','niger','nigeria','namibia','rwanda','senegal','sierra_leone','somalia','sudan','eswatini','sao_tome_and_principe','seychelles','tanzania','togo','tunisia','uganda','south_africa','egypt','burkina_faso','zambia','zimbabwe','angola'],
+  north_america:['barbados','bahamas','belize','canada','costa_rica','cuba','dominican_republic','dominica','el_salvador','guatemala','haiti','honduras','jamaica','mexico','nicaragua','panama','saint_lucia','saint_vincent','saint_kitts_and_nevis','trinidad_and_tobago','united_states','grenada','antigua_and_barbuda'],
+  south_america:['argentina','bolivia','brazil','chile','colombia','ecuador','guyana','paraguay','peru','suriname','uruguay','venezuela'],
+  oceania:['australia','fiji','kiribati','marshall_islands','micronesia','new_zealand','nauru','papua_new_guinea','palau','solomon_islands','tonga','tuvalu','vanuatu','samoa']
+};
+Object.entries(regionCountryMap).forEach(([reg,countries])=>countries.forEach(c=>countryToRegion[c]=reg));
+const countryNameMap = {united_arab_emirates:'UAE',sri_lanka:'Sri Lanka',china:'China',taiwan:'Taiwan',china_hong_kong:'Hong Kong',china_other:'China Other',timor_leste:'Timor-Leste',south_korea:'South Korea',north_korea:'North Korea',saudi_arabia:'Saudi Arabia',united_kingdom:'United Kingdom',united_kingdom_hong_kong:'UK Hong Kong',united_states:'United States',south_africa:'South Africa',north_macedonia:'N. Macedonia',georgia_country:'Georgia',bosnia_and_herzegovina:'Bosnia & Herz.',serbia_and_montenegro:'Serbia & Mont.',dominican_republic:'Dominican Rep.',costa_rica:'Costa Rica',el_salvador:'El Salvador',trinidad_and_tobago:'Trinidad & Tob.',saint_lucia:'St. Lucia',saint_vincent:'St. Vincent',saint_kitts_and_nevis:'St. Kitts & Nevis',antigua_and_barbuda:'Antigua & Barbuda',papua_new_guinea:'Papua New Guinea',solomon_islands:'Solomon Islands',marshall_islands:'Marshall Islands',central_african_republic:'C. African Rep.',republic_of_the_congo:'Rep. Congo',democratic_republic_of_the_congo:'DR Congo',cape_verde:'Cape Verde',cote_d_ivoire:"Côte d'Ivoire",equatorial_guinea:'Eq. Guinea',guinea_bissau:'Guinea-Bissau',sao_tome_and_principe:'São Tomé',burkina_faso:'Burkina Faso',sierra_leone:'Sierra Leone',new_zealand:'New Zealand'};
+function prettyName(col){return countryNameMap[col]||col.replace(/_/g,' ').replace(/\b\w/g,c=>c.toUpperCase())}
+function fmtNum(n){if(n>=1e6)return(n/1e6).toFixed(1)+'M';if(n>=1e3)return(n/1e3).toFixed(1)+'K';return n.toString()}
+
+const csvIso3Map = {afghanistan:'AFG',albania:'ALB',algeria:'DZA',andorra:'AND',angola:'AGO',antigua_and_barbuda:'ATG',argentina:'ARG',armenia:'ARM',australia:'AUS',austria:'AUT',azerbaijan:'AZE',bahamas:'BHS',bahrain:'BHR',bangladesh:'BGD',barbados:'BRB',belarus:'BLR',belgium:'BEL',belize:'BLZ',benin:'BEN',bhutan:'BTN',bolivia:'BOL',bosnia_and_herzegovina:'BIH',botswana:'BWA',brazil:'BRA',brunei:'BRN',bulgaria:'BGR',burkina_faso:'BFA',burundi:'BDI',cambodia:'KHM',cameroon:'CMR',canada:'CAN',cape_verde:'CPV',central_african_republic:'CAF',chad:'TCD',chile:'CHL',china:'CHN',colombia:'COL',comoros:'COM',republic_of_the_congo:'COG',democratic_republic_of_the_congo:'COD',costa_rica:'CRI',cote_d_ivoire:'CIV',croatia:'HRV',cuba:'CUB',cyprus:'CYP',czechia:'CZE',denmark:'DNK',djibouti:'DJI',dominica:'DMA',dominican_republic:'DOM',ecuador:'ECU',egypt:'EGY',el_salvador:'SLV',equatorial_guinea:'GNQ',eritrea:'ERI',estonia:'EST',eswatini:'SWZ',ethiopia:'ETH',fiji:'FJI',finland:'FIN',france:'FRA',gabon:'GAB',gambia:'GMB',georgia_country:'GEO',germany:'DEU',ghana:'GHA',greece:'GRC',grenada:'GRD',guatemala:'GTM',guinea:'GIN',guinea_bissau:'GNB',guyana:'GUY',haiti:'HTI',honduras:'HND',hungary:'HUN',iceland:'ISL',india:'IND',indonesia:'IDN',iran:'IRN',iraq:'IRQ',ireland:'IRL',israel:'ISR',italy:'ITA',jamaica:'JAM',jordan:'JOR',kazakhstan:'KAZ',kenya:'KEN',kiribati:'KIR',south_korea:'KOR',north_korea:'PRK',kuwait:'KWT',kyrgyzstan:'KGZ',laos:'LAO',latvia:'LVA',lebanon:'LBN',lesotho:'LSO',liberia:'LBR',libya:'LBY',liechtenstein:'LIE',lithuania:'LTU',luxembourg:'LUX',madagascar:'MDG',malawi:'MWI',malaysia:'MYS',maldives:'MDV',mali:'MLI',malta:'MLT',marshall_islands:'MHL',mauritania:'MRT',mauritius:'MUS',mexico:'MEX',micronesia:'FSM',moldova:'MDA',monaco:'MCO',mongolia:'MNG',morocco:'MAR',mozambique:'MOZ',myanmar:'MMR',namibia:'NAM',nauru:'NRU',nepal:'NPL',netherlands:'NLD',new_zealand:'NZL',nicaragua:'NIC',niger:'NER',nigeria:'NGA',north_macedonia:'MKD',norway:'NOR',oman:'OMN',pakistan:'PAK',palau:'PLW',panama:'PAN',papua_new_guinea:'PNG',paraguay:'PRY',peru:'PER',philippines:'PHL',poland:'POL',portugal:'PRT',qatar:'QAT',romania:'ROU',russia:'RUS',rwanda:'RWA',saint_kitts_and_nevis:'KNA',saint_lucia:'LCA',saint_vincent:'VCT',samoa:'WSM',san_marino:'SMR',sao_tome_and_principe:'STP',saudi_arabia:'SAU',senegal:'SEN',serbia_and_montenegro:'SRB',seychelles:'SYC',sierra_leone:'SLE',singapore:'SGP',slovakia:'SVK',slovenia:'SVN',solomon_islands:'SLB',somalia:'SOM',south_africa:'ZAF',spain:'ESP',sri_lanka:'LKA',sudan:'SDN',suriname:'SUR',sweden:'SWE',switzerland:'CHE',syria:'SYR',taiwan:'TWN',tajikistan:'TJK',tanzania:'TZA',thailand:'THA',timor_leste:'TLS',togo:'TGO',tonga:'TON',trinidad_and_tobago:'TTO',tunisia:'TUN',turkey:'TUR',turkmenistan:'TKM',tuvalu:'TUV',uganda:'UGA',ukraine:'UKR',united_arab_emirates:'ARE',united_kingdom:'GBR',united_states:'USA',uruguay:'URY',uzbekistan:'UZB',vanuatu:'VUT',vatican_city:'VAT',venezuela:'VEN',vietnam:'VNM',yemen:'YEM',zambia:'ZMB',zimbabwe:'ZWE'};
+
+let data=[], selectedYear=2005, selectedRegion=null;
+const tooltip=d3.select('#tooltip');
+const allCountryCols=Object.values(regionCountryMap).flat();
+
+d3.csv('japan_immigration_statistics_inbound.csv').then(raw=>{
+  data=raw.map(d=>{const r={year:+d.year.trim(),total:+d.total.trim()||0};Object.keys(regionCols).forEach(k=>r[k]=+((d[k]||'').trim())||0);allCountryCols.forEach(k=>r[k]=+((d[k]||'').trim())||0);return r}).filter(d=>d.year>=1950&&d.year<=2005);
+  selectedYear=2005;
+  buildAll();
+});
+
+function buildAll(){drawLineChart();drawStackedArea();drawBarChart();drawMap();updateKPIs();}
+
+const tt={show(evt,html){tooltip.html(html).style('opacity',1).style('left',(evt.pageX+12)+'px').style('top',(evt.pageY-28)+'px')},hide(){tooltip.style('opacity',0)}};
+
+let lineChartState = {};
+function drawLineChart(){
+  const box=d3.select('#lineChart');box.selectAll('*').remove();
+  const W=box.node().clientWidth-20,mH=280,cH=40,mg={t:20,r:20,b:cH+30,l:55},w=W-mg.l-mg.r,h=mH-mg.t-mg.b;
+  const svg=box.append('svg').attr('width',W).attr('height',mH+cH);
+  const x=d3.scaleLinear().domain(d3.extent(data,d=>d.year)).range([0,w]);
+  const y=d3.scaleLinear().domain([0,d3.max(data,d=>d.total)*1.05]).range([h,0]);
+  const g=svg.append('g').attr('transform',`translate(${mg.l},${mg.t})`);
+  g.append('g').attr('class','axis x-axis').attr('transform',`translate(0,${h})`).call(d3.axisBottom(x).tickFormat(d3.format('d')));
+  g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6).tickFormat(d=>fmtNum(d)));
+  const gradient=svg.append('defs').append('linearGradient').attr('id','lineGrad').attr('x1','0').attr('y1','0').attr('x2','0').attr('y2','1');
+  gradient.append('stop').attr('offset','0%').attr('stop-color','#e94560').attr('stop-opacity',.4);
+  gradient.append('stop').attr('offset','100%').attr('stop-color','#e94560').attr('stop-opacity',0);
+  const area=d3.area().x(d=>x(d.year)).y0(h).y1(d=>y(d.total)).curve(d3.curveMonotoneX);
+  const line=d3.line().x(d=>x(d.year)).y(d=>y(d.total)).curve(d3.curveMonotoneX);
+  g.append('path').datum(data).attr('d',area).attr('fill','url(#lineGrad)');
+  g.append('path').datum(data).attr('d',line).attr('fill','none').attr('stroke','#e94560').attr('stroke-width',2.5);
+  g.selectAll('.dot').data(data).enter().append('circle').attr('cx',d=>x(d.year)).attr('cy',d=>y(d.total)).attr('r',3).attr('fill','#e94560').attr('stroke','#1a1a2e').attr('stroke-width',1)
+    .on('mouseover',(e,d)=>tt.show(e,`<strong>${d.year}</strong><br>Total: ${d.total.toLocaleString()}`))
+    .on('mouseout',tt.hide);
+  // Year marker (G3: focal point)
+  const marker=g.append('g').attr('class','line-year-marker');
+  marker.append('line').attr('class','year-marker').attr('y1',0).attr('y2',h);
+  marker.append('circle').attr('class','year-marker-dot').attr('r',5);
+  // Separator between chart and brush (G1)
+  svg.append('line').attr('class','brush-separator').attr('x1',mg.l).attr('x2',mg.l+w).attr('y1',mH-5).attr('y2',mH-5);
+  // Brush
+  const x2=d3.scaleLinear().domain(x.domain()).range([0,w]);
+  const y2=d3.scaleLinear().domain(y.domain()).range([cH,0]);
+  const cg=svg.append('g').attr('transform',`translate(${mg.l},${mH})`);
+  cg.append('path').datum(data).attr('d',d3.area().x(d=>x2(d.year)).y0(cH).y1(d=>y2(d.total)).curve(d3.curveMonotoneX)).attr('fill','#e94560').attr('fill-opacity',.2);
+  cg.append('g').attr('class','axis').attr('transform',`translate(0,${cH})`).call(d3.axisBottom(x2).tickFormat(d3.format('d')).ticks(8));
+  const brush=d3.brushX().extent([[0,0],[w,cH]]).on('brush end',({selection})=>{
+    if(!selection){x.domain(x2.domain())}else{x.domain(selection.map(x2.invert))}
+    g.select('.x-axis').call(d3.axisBottom(x).tickFormat(d3.format('d')));
+    g.selectAll('path').filter(function(){return!this.getAttribute('class')}).attr('d',function(dd){if(!dd)return;return this===g.selectAll('path').nodes()[0]?area(dd):line(dd)});
+    g.selectAll('circle:not(.year-marker-dot)').attr('cx',d=>x(d.year));
+    updateLineYearMarker();
+  });
+  cg.append('g').attr('class','brush').call(brush);
+  lineChartState={x,y,g,h};
+  updateLineYearMarker();
+}
+function updateLineYearMarker(){
+  if(!lineChartState.g)return;
+  const{x,y,g,h}=lineChartState;
+  const yd=data.find(d=>d.year===selectedYear);if(!yd)return;
+  const mx=x(selectedYear),my=y(yd.total);
+  const m=g.select('.line-year-marker');
+  m.select('line').attr('x1',mx).attr('x2',mx);
+  m.select('circle').attr('cx',mx).attr('cy',my);
+}
+
+let stackedState = {};
+function drawStackedArea(){
+  const box=d3.select('#stackedChart');box.selectAll('*').remove();
+  const W=box.node().clientWidth-20,H=280,mg={t:20,r:20,b:30,l:55},w=W-mg.l-mg.r,h=H-mg.t-mg.b;
+  const svg=box.append('svg').attr('width',W).attr('height',H);
+  const regions=Object.keys(regionCols);
+  const stack=d3.stack().keys(regions)(data);
+  const x=d3.scaleLinear().domain(d3.extent(data,d=>d.year)).range([0,w]);
+  const y=d3.scaleLinear().domain([0,d3.max(stack[stack.length-1],d=>d[1])*1.05]).range([h,0]);
+  const g=svg.append('g').attr('transform',`translate(${mg.l},${mg.t})`);
+  g.append('g').attr('class','axis').attr('transform',`translate(0,${h})`).call(d3.axisBottom(x).tickFormat(d3.format('d')));
+  g.append('g').attr('class','axis').call(d3.axisLeft(y).ticks(6).tickFormat(d=>fmtNum(d)));
+  const area=d3.area().x(d=>x(d.data.year)).y0(d=>y(d[0])).y1(d=>y(d[1])).curve(d3.curveMonotoneX);
+  const cols=Object.values(regionColorKeys);
+  const layers=g.selectAll('.layer').data(stack).enter().append('path').attr('class','layer layer-hover').attr('d',area)
+    .attr('fill',(d,i)=>cols[i]).attr('fill-opacity',.75).attr('stroke',(d,i)=>cols[i]).attr('stroke-width',.5)
+    .style('cursor','pointer')
+    .on('mouseover',(e,d)=>{
+      layers.attr('fill-opacity',dd=>dd.key===d.key?.85:.2);
+      const yr=Math.round(x.invert(d3.pointer(e,g.node())[0]));
+      const yd=data.find(r=>r.year===yr);
+      const val=yd?yd[d.key]||0:0;
+      tt.show(e,`<strong>${regionCols[d.key]}</strong><br>Year: ${yr}<br>Visitors: ${val.toLocaleString()}`);
+    })
+    .on('mousemove',(e,d)=>{
+      const yr=Math.round(x.invert(d3.pointer(e,g.node())[0]));
+      const yd=data.find(r=>r.year===yr);
+      const val=yd?yd[d.key]||0:0;
+      tt.show(e,`<strong>${regionCols[d.key]}</strong><br>Year: ${yr}<br>Visitors: ${val.toLocaleString()}`);
+    })
+    .on('mouseout',()=>{layers.attr('fill-opacity',.75);tt.hide()})
+    .on('click',(e,d)=>{selectedRegion=selectedRegion===d.key?null:d.key;updateRegionHighlight();drawBarChart()});
+  // Year marker on stacked area (G4: common fate)
+  const sMarker=g.append('line').attr('class','year-marker').attr('y1',0).attr('y2',h);
+  stackedState={x,g,sMarker,h};
+  updateStackedYearMarker();
+  // Legend
+  const leg=d3.select('#regionLegend');leg.selectAll('*').remove();
+  regions.forEach((r,i)=>{
+    const item=leg.append('div').attr('class','legend-item'+(selectedRegion===r?' active':'')).on('click',()=>{selectedRegion=selectedRegion===r?null:r;updateRegionHighlight();drawBarChart()});
+    item.append('div').attr('class','legend-swatch').style('background',cols[i]);
+    item.append('span').text(regionCols[r]);
+  });
+  updateRegionHighlight();
+}
+function updateStackedYearMarker(){
+  if(!stackedState.sMarker)return;
+  const mx=stackedState.x(selectedYear);
+  stackedState.sMarker.attr('x1',mx).attr('x2',mx);
+}
+
+function updateRegionHighlight(){
+  d3.selectAll('.legend-item').classed('active',function(d,i){return Object.keys(regionCols)[i]===selectedRegion});
+  d3.select('#filterNote').text(selectedRegion?`Filtering bar chart: ${regionCols[selectedRegion]} — click again to clear`:'Click a region to filter the bar chart');
+}
+
+function drawBarChart(){
+  const box=d3.select('#barChart');box.selectAll('*').remove();
+  const yd=data.find(d=>d.year===selectedYear);if(!yd)return;
+  let countries=selectedRegion?regionCountryMap[selectedRegion]:allCountryCols;
+  let entries=countries.map(c=>({name:prettyName(c),col:c,value:yd[c]||0,region:countryToRegion[c]})).filter(d=>d.value>0).sort((a,b)=>b.value-a.value).slice(0,10);
+  const W=d3.select('#barChart').node().parentNode.clientWidth-40,H=280,mg={t:10,r:20,b:30,l:110},w=W-mg.l-mg.r,h=H-mg.t-mg.b;
+  const svg=box.append('svg').attr('width',W).attr('height',H);
+  const y=d3.scaleBand().domain(entries.map(d=>d.name)).range([0,h]).padding(.15);
+  const x=d3.scaleLinear().domain([0,d3.max(entries,d=>d.value)*1.1||1]).range([0,w]);
+  const g=svg.append('g').attr('transform',`translate(${mg.l},${mg.t})`);
+  g.append('g').attr('class','axis').call(d3.axisLeft(y)).selectAll('text').style('font-size','11px');
+  g.append('g').attr('class','axis').attr('transform',`translate(0,${h})`).call(d3.axisBottom(x).ticks(5).tickFormat(d=>fmtNum(d)));
+  // Region-colored bars (B3: redundant encoding, G2: similarity with stacked area)
+  g.selectAll('.bar').data(entries).enter().append('rect')
+    .attr('y',d=>y(d.name)).attr('height',y.bandwidth()).attr('x',0).attr('width',0)
+    .attr('fill',d=>regionColorKeys[regionCols[d.region]]||'#e94560')
+    .attr('fill-opacity',.85).attr('rx',4)
+    .on('mouseover',(e,d)=>tt.show(e,`<strong>${d.name}</strong><br>Region: ${regionCols[d.region]}<br>Year: ${selectedYear}<br>Visitors: ${d.value.toLocaleString()}`))
+    .on('mouseout',tt.hide)
+    .transition().duration(500).attr('width',d=>x(d.value));
+  g.selectAll('.val').data(entries).enter().append('text')
+    .attr('x',d=>x(d.value)+5).attr('y',d=>y(d.name)+y.bandwidth()/2+4)
+    .text(d=>fmtNum(d.value)).attr('fill','#ccc').attr('font-size','11px').attr('font-weight','600');
+}
+
+function updateKPIs(){
+  const yd=data.find(d=>d.year===selectedYear);if(!yd)return;
+  const prev=data.find(d=>d.year===selectedYear-1);
+  document.getElementById('kpiTotal').textContent=yd.total.toLocaleString();
+  document.getElementById('kpiTotalSub').textContent=`In ${selectedYear}`;
+  const regEntries=Object.entries(regionCols).map(([k,v])=>({key:k,name:v,value:yd[k]})).sort((a,b)=>b.value-a.value);
+  document.getElementById('kpiRegion').textContent=regEntries[0].name;
+  document.getElementById('kpiRegionSub').textContent=fmtNum(regEntries[0].value)+' visitors';
+  const topC=allCountryCols.map(c=>({name:prettyName(c),value:yd[c]||0})).sort((a,b)=>b.value-a.value)[0];
+  document.getElementById('kpiCountry').textContent=topC.name;
+  document.getElementById('kpiCountrySub').textContent=fmtNum(topC.value)+' visitors';
+  const yoyEl=document.getElementById('kpiYoY');
+  if(prev){
+    const pct=((yd.total-prev.total)/prev.total*100).toFixed(1);
+    yoyEl.textContent=(pct>0?'+':'')+pct+'%';
+    yoyEl.className='kpi-value '+(pct>=0?'positive':'negative');
+    document.getElementById('kpiYoYSub').textContent=`vs ${selectedYear-1}`;
+  } else {
+    yoyEl.textContent='N/A';yoyEl.className='kpi-value';
+    document.getElementById('kpiYoYSub').textContent='No prior year';
+  }
+}
+
+const slider=document.getElementById('yearSlider');
+const yearDisp=document.getElementById('yearDisplay');
+slider.addEventListener('input',()=>{
+  selectedYear=+slider.value;
+  yearDisp.textContent=selectedYear;
+  drawBarChart();
+  updateKPIs();
+  updateMap();
+  updateLineYearMarker();
+  updateStackedYearMarker();
+});
+
+// MAP
+let mapSvg,mapG,mapPath,mapColor,worldData;
+async function drawMap(){
+  const box=d3.select('#mapChart');box.selectAll('*').remove();
+  const W=box.node().clientWidth-10,H=320;
+  mapSvg=box.append('svg').attr('width',W).attr('height',H);
+  const proj=d3.geoNaturalEarth1().scale(W/6.5).translate([W/2,H/2]);
+  mapPath=d3.geoPath().projection(proj);
+  mapG=mapSvg.append('g');
+  mapColor=d3.scaleSequentialLog(d3.interpolateYlOrRd).domain([1,2100000]);
+  try{
+    const world=await d3.json('https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json');
+    worldData=topojson.feature(world,world.objects.countries).features;
+    // Build iso numeric to alpha3
+    const isoNum=await d3.csv('https://raw.githubusercontent.com/lukes/ISO-3166-Countries-with-Regional-Codes/master/all/all.csv');
+    const numToA3={};isoNum.forEach(r=>numToA3[r['country-code']]=r['alpha-3']);
+    worldData.forEach(f=>f.properties.iso3=numToA3[String(f.id).padStart(3,'0')]||'');
+    const csvToIso3={};allCountryCols.forEach(c=>{if(csvIso3Map[c])csvToIso3[c]=csvIso3Map[c]});
+    const iso3ToCsv={};Object.entries(csvToIso3).forEach(([k,v])=>iso3ToCsv[v]=k);
+    mapG._iso3ToCsv=iso3ToCsv;
+    updateMap();
+    // Legend
+    const lw=200,lh=10,lg=mapSvg.append('g').attr('transform',`translate(${W-lw-30},${H-30})`);
+    const lgScale=d3.scaleLog().domain([1,2100000]).range([0,lw]);
+    const lgAxis=d3.axisBottom(lgScale).ticks(4).tickFormat(d=>fmtNum(d));
+    const lgDefs=mapSvg.append('defs');
+    const lgGrad=lgDefs.append('linearGradient').attr('id','mapLegGrad').attr('x1','0').attr('x2','1');
+    [0,.25,.5,.75,1].forEach(t=>lgGrad.append('stop').attr('offset',t*100+'%').attr('stop-color',d3.interpolateYlOrRd(t)));
+    lg.append('rect').attr('width',lw).attr('height',lh).attr('fill','url(#mapLegGrad)').attr('rx',3);
+    lg.append('g').attr('transform',`translate(0,${lh})`).call(lgAxis).selectAll('text').attr('fill','#888').attr('font-size','9px');
+    lg.selectAll('.domain,.tick line').attr('stroke','#555');
+  }catch(e){box.append('p').text('Map data could not load.').style('color','#e94560')}
+}
+
+function updateMap(){
+  if(!worldData)return;
+  const yd=data.find(d=>d.year===selectedYear);if(!yd)return;
+  const iso3ToCsv=mapG._iso3ToCsv||{};
+  mapG.selectAll('path').data(worldData).join('path').attr('d',mapPath)
+    .attr('fill',d=>{const col=iso3ToCsv[d.properties.iso3];const v=col?yd[col]||0:0;return v>0?mapColor(v):'#2a2a4a'})
+    .attr('stroke','#333').attr('stroke-width',.5)
+    .on('mouseover',(e,d)=>{const col=iso3ToCsv[d.properties.iso3];const v=col?yd[col]||0:0;const nm=col?prettyName(col):(d.properties.name||'Unknown');tt.show(e,`<strong>${nm}</strong><br>Year: ${selectedYear}<br>Visitors: ${v.toLocaleString()}`)})
+    .on('mouseout',tt.hide);
+}
+
+</script>
+</body>
+</html>

@@ -1,0 +1,240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>WHOOP Fitness Dashboard</title>
+<script src="https://d3js.org/d3.v7.min.js"></script>
+<style>
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap');
+:root{--bg:#000;--card:#1c1c1e;--card2:#2c2c2e;--green:#00ff87;--blue:#4fc3f7;--orange:#ff6b35;--red:#ff453a;--yellow:#ffd60a;--text:#fff;--text2:#98989e;--text3:#636366;--radius:16px}
+*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{background:var(--bg);color:var(--text);font-family:'Inter',system-ui,sans-serif;max-width:390px;margin:0 auto;padding:0 16px 32px;overflow-x:hidden;-webkit-font-smoothing:antialiased}
+.header{padding:16px 0 8px;display:flex;align-items:center;justify-content:space-between}
+.header h1{font-size:22px;font-weight:800;letter-spacing:-.5px}
+.header .date{color:var(--text2);font-size:13px;font-weight:500}
+.loading{text-align:center;padding:120px 20px;color:var(--text2);font-size:14px}
+.loading .spinner{width:32px;height:32px;border:3px solid var(--card2);border-top-color:var(--green);border-radius:50%;animation:spin 1s linear infinite;margin:0 auto 16px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.card{background:var(--card);border-radius:var(--radius);padding:20px;margin-bottom:12px;transition:transform .15s,opacity .15s}
+.card:active{transform:scale(.98);opacity:.9}
+.card-title{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:1.2px;color:var(--text2);margin-bottom:12px;display:flex;align-items:center;gap:6px}
+.card-title .dot{width:6px;height:6px;border-radius:50%;display:inline-block}
+.metric-lg{font-size:48px;font-weight:900;letter-spacing:-2px;line-height:1}
+.metric-md{font-size:28px;font-weight:700;letter-spacing:-1px}
+.metric-sm{font-size:14px;font-weight:600}
+.metric-unit{font-size:14px;font-weight:500;color:var(--text2);margin-left:2px}
+.sub-stats{display:flex;gap:20px;margin-top:14px}
+.sub-stat{display:flex;flex-direction:column;gap:2px}
+.sub-stat-label{font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:.8px;font-weight:600}
+.sub-stat-value{font-size:18px;font-weight:700}
+/* Recovery Ring */
+.recovery-ring-container{display:flex;align-items:center;gap:20px}
+.ring-svg{flex-shrink:0}
+.ring-info{flex:1}
+/* Sleep */
+.sleep-bars{margin-top:8px}
+.sleep-row{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.sleep-day{font-size:10px;color:var(--text3);width:28px;text-align:right;font-weight:600}
+.sleep-bar-bg{flex:1;height:14px;background:var(--card2);border-radius:7px;overflow:hidden;display:flex}
+.sleep-seg{height:100%;transition:width .5s ease}
+.sleep-total{font-size:10px;color:var(--text2);width:30px;font-weight:600}
+.sparkline-container{margin-top:12px;position:relative;height:40px}
+.sparkline-label{position:absolute;top:0;left:0;font-size:10px;color:var(--text3);font-weight:600}
+/* Scatter */
+.scatter-legend{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.scatter-legend-item{display:flex;align-items:center;gap:4px;font-size:10px;color:var(--text2);font-weight:500}
+.scatter-legend-dot{width:8px;height:8px;border-radius:50%}
+/* Donut */
+.donut-container{display:flex;align-items:center;gap:16px}
+.zone-labels{flex:1;display:flex;flex-direction:column;gap:6px}
+.zone-row{display:flex;align-items:center;gap:8px}
+.zone-bar{width:8px;height:8px;border-radius:2px}
+.zone-name{font-size:11px;color:var(--text2);flex:1;font-weight:500}
+.zone-val{font-size:12px;font-weight:700}
+/* Weekly cards */
+.weekly-scroll{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch;padding-bottom:8px;margin:0 -16px;padding-left:16px;padding-right:16px}
+.weekly-scroll::-webkit-scrollbar{display:none}
+.weekly-card{min-width:140px;flex-shrink:0;background:var(--card2);border-radius:14px;padding:16px;scroll-snap-align:start;transition:transform .15s}
+.weekly-card:active{transform:scale(.96)}
+.weekly-card .wk-label{font-size:10px;color:var(--text3);text-transform:uppercase;letter-spacing:.8px;font-weight:600;margin-bottom:8px}
+.weekly-card .wk-value{font-size:24px;font-weight:800;letter-spacing:-1px}
+.weekly-card .wk-compare{font-size:11px;margin-top:6px;font-weight:600}
+.wk-up{color:var(--green)}.wk-down{color:var(--red)}
+/* Tooltip */
+.tip{position:fixed;background:rgba(44,44,46,.95);border:1px solid rgba(255,255,255,.1);border-radius:10px;padding:8px 12px;font-size:11px;color:var(--text);pointer-events:none;opacity:0;transition:opacity .12s;z-index:100;backdrop-filter:blur(12px);max-width:180px;font-weight:500}
+</style>
+</head>
+<body>
+<div class="header">
+  <h1>WHOOP</h1>
+  <span class="date" id="headerDate"></span>
+</div>
+<div id="app"><div class="loading"><div class="spinner"></div>Loading fitness data…</div></div>
+<div class="tip" id="tip"></div>
+<script>
+const G='#00ff87',B='#4fc3f7',O='#ff6b35',R='#ff453a',Y='#ffd60a';
+const tip=d3.select('#tip');
+const tt={show(e,h){tip.html(h).style('opacity',1).style('left',Math.min(e.pageX+10,340)+'px').style('top',(e.pageY-50)+'px')},hide(){tip.style('opacity',0)}};
+function recoveryColor(s){return s>=67?G:s>=34?Y:R}
+function fmt(n){return n==null||isNaN(n)?'—':Math.round(n).toLocaleString()}
+
+d3.csv('whoop_fitness_dataset_100k.csv').then(raw=>{
+  // Parse and pick user with most data
+  const userCounts={};
+  raw.forEach(r=>userCounts[r.user_id]=(userCounts[r.user_id]||0)+1);
+  const userId=Object.entries(userCounts).sort((a,b)=>b[1]-a[1])[0][0];
+  let userData=raw.filter(r=>r.user_id===userId).map(r=>({
+    date:new Date(r.date),dateStr:r.date,dow:r.day_of_week,
+    recovery:+r.recovery_score||0,strain:+r.day_strain||0,
+    sleepH:+r.sleep_hours||0,sleepEff:+r.sleep_efficiency||0,sleepPerf:+r.sleep_performance||0,
+    light:+r.light_sleep_hours||0,rem:+r.rem_sleep_hours||0,deep:+r.deep_sleep_hours||0,
+    wakeUps:+r.wake_ups||0,fallAsleep:+r.time_to_fall_asleep_min||0,
+    hrv:+r.hrv||0,rhr:+r.resting_heart_rate||0,hrvBase:+r.hrv_baseline||0,rhrBase:+r.rhr_baseline||0,
+    skinTemp:+r.skin_temp_deviation||0,cal:+r.calories_burned||0,
+    workout:+r.workout_completed||0,activity:r.activity_type||'Rest Day',
+    actDur:+r.activity_duration_min||0,actStrain:+r.activity_strain||0,
+    avgHR:+r.avg_heart_rate||0,maxHR:+r.max_heart_rate||0,
+    z1:+r.hr_zone_1_min||0,z2:+r.hr_zone_2_min||0,z3:+r.hr_zone_3_min||0,z4:+r.hr_zone_4_min||0,z5:+r.hr_zone_5_min||0,
+    tod:r.workout_time_of_day||'N/A'
+  })).sort((a,b)=>a.date-b.date);
+
+  const today=userData[userData.length-1];
+  const last7=userData.slice(-7);
+  const last30=userData.slice(-30);
+  document.getElementById('headerDate').textContent=today.dateStr;
+
+  const app=d3.select('#app');app.html('');
+
+  // 1. RECOVERY RING
+  const c1=app.append('div').attr('class','card');
+  c1.append('div').attr('class','card-title').html(`<span class="dot" style="background:${G}"></span>Recovery`);
+  const rc=c1.append('div').attr('class','recovery-ring-container');
+  const ringSize=120,ringStroke=10;
+  const rSvg=rc.append('svg').attr('class','ring-svg').attr('width',ringSize).attr('height',ringSize);
+  const rr=ringSize/2,ri=rr-ringStroke;
+  const circ=2*Math.PI*ri;
+  rSvg.append('circle').attr('cx',rr).attr('cy',rr).attr('r',ri).attr('fill','none').attr('stroke','#2c2c2e').attr('stroke-width',ringStroke);
+  rSvg.append('circle').attr('cx',rr).attr('cy',rr).attr('r',ri).attr('fill','none')
+    .attr('stroke',recoveryColor(today.recovery)).attr('stroke-width',ringStroke)
+    .attr('stroke-linecap','round').attr('stroke-dasharray',circ)
+    .attr('stroke-dashoffset',circ).attr('transform',`rotate(-90 ${rr} ${rr})`)
+    .transition().duration(1200).ease(d3.easeCubicOut).attr('stroke-dashoffset',circ*(1-today.recovery/100));
+  rSvg.append('text').attr('x',rr).attr('y',rr-6).attr('text-anchor','middle').attr('fill',recoveryColor(today.recovery))
+    .attr('font-size','32px').attr('font-weight','900').text(Math.round(today.recovery));
+  rSvg.append('text').attr('x',rr).attr('y',rr+14).attr('text-anchor','middle').attr('fill','#98989e')
+    .attr('font-size','10px').attr('font-weight','600').text('RECOVERY');
+  const rInfo=rc.append('div').attr('class','ring-info');
+  rInfo.append('div').attr('class','sub-stats').html(`
+    <div class="sub-stat"><span class="sub-stat-label">HRV</span><span class="sub-stat-value" style="color:${B}">${fmt(today.hrv)} <small style="font-size:11px;color:#636366">ms</small></span></div>
+    <div class="sub-stat"><span class="sub-stat-label">RHR</span><span class="sub-stat-value" style="color:${O}">${fmt(today.rhr)} <small style="font-size:11px;color:#636366">bpm</small></span></div>
+    <div class="sub-stat"><span class="sub-stat-label">Skin Temp</span><span class="sub-stat-value">${today.skinTemp>=0?'+':''}${today.skinTemp.toFixed(1)}°</span></div>
+  `);
+
+  // 2. SLEEP BREAKDOWN
+  const c2=app.append('div').attr('class','card');
+  c2.append('div').attr('class','card-title').html(`<span class="dot" style="background:${B}"></span>Sleep · Last 7 Days`);
+  c2.append('div').html(`<span class="metric-md" style="color:${B}">${today.sleepH.toFixed(1)}</span><span class="metric-unit">hrs last night</span>`);
+  const sb=c2.append('div').attr('class','sleep-bars');
+  const maxSleep=d3.max(last7,d=>d.light+d.rem+d.deep)||8;
+  last7.forEach(d=>{
+    const row=sb.append('div').attr('class','sleep-row');
+    row.append('span').attr('class','sleep-day').text(d.dow.slice(0,3));
+    const bar=row.append('div').attr('class','sleep-bar-bg');
+    const tot=d.light+d.rem+d.deep||1;
+    bar.append('div').attr('class','sleep-seg').style('width',(d.light/maxSleep*100)+'%').style('background','#5e35b1');
+    bar.append('div').attr('class','sleep-seg').style('width',(d.rem/maxSleep*100)+'%').style('background',B);
+    bar.append('div').attr('class','sleep-seg').style('width',(d.deep/maxSleep*100)+'%').style('background','#1565c0');
+    row.append('span').attr('class','sleep-total').text(tot.toFixed(1)+'h');
+  });
+  // Sleep legend
+  const sLeg=c2.append('div').style('display','flex').style('gap','12px').style('margin-top','8px');
+  [['Light','#5e35b1'],['REM',B],['Deep','#1565c0']].forEach(([l,c])=>{
+    sLeg.append('div').style('display','flex').style('align-items','center').style('gap','4px').style('font-size','10px').style('color','#98989e')
+      .html(`<span style="width:8px;height:8px;border-radius:2px;background:${c};display:inline-block"></span>${l}`);
+  });
+  // Sparkline
+  const spk=c2.append('div').attr('class','sparkline-container');
+  spk.append('div').attr('class','sparkline-label').text('Sleep Performance %');
+  const spW=340,spH=36;
+  const spSvg=spk.append('svg').attr('width',spW).attr('height',spH);
+  const spX=d3.scaleLinear().domain([0,last7.length-1]).range([4,spW-4]);
+  const spY=d3.scaleLinear().domain([d3.min(last7,d=>d.sleepPerf)-5,d3.max(last7,d=>d.sleepPerf)+5]).range([spH-2,2]);
+  const spLine=d3.line().x((_,i)=>spX(i)).y(d=>spY(d.sleepPerf)).curve(d3.curveMonotoneX);
+  spSvg.append('path').datum(last7).attr('d',spLine).attr('fill','none').attr('stroke',B).attr('stroke-width',2).attr('opacity',.6);
+  spSvg.selectAll('.spDot').data(last7).enter().append('circle').attr('cx',(_,i)=>spX(i)).attr('cy',d=>spY(d.sleepPerf)).attr('r',3).attr('fill',B)
+    .on('mouseover',(e,d)=>tt.show(e,`${d.dow}: ${d.sleepPerf.toFixed(0)}%`)).on('mouseout',tt.hide);
+
+  // 3. STRAIN VS RECOVERY SCATTER
+  const c3=app.append('div').attr('class','card');
+  c3.append('div').attr('class','card-title').html(`<span class="dot" style="background:${O}"></span>Strain vs Recovery · 30 Days`);
+  const scW=350,scH=200,scM={t:10,r:10,b:28,l:32};
+  const scSvg=c3.append('svg').attr('width',scW).attr('height',scH);
+  const scx=d3.scaleLinear().domain([0,d3.max(last30,d=>d.strain)*1.1||21]).range([scM.l,scW-scM.r]);
+  const scy=d3.scaleLinear().domain([0,100]).range([scH-scM.b,scM.t]);
+  const scg=scSvg.append('g');
+  scg.append('g').attr('transform',`translate(0,${scH-scM.b})`).call(d3.axisBottom(scx).ticks(5).tickSize(-scH+scM.t+scM.b)).call(g=>{g.selectAll('line').attr('stroke','#2c2c2e');g.selectAll('text').attr('fill','#636366').attr('font-size','9px');g.select('.domain').remove()});
+  scg.append('g').attr('transform',`translate(${scM.l},0)`).call(d3.axisLeft(scy).ticks(5).tickSize(-scW+scM.l+scM.r)).call(g=>{g.selectAll('line').attr('stroke','#2c2c2e');g.selectAll('text').attr('fill','#636366').attr('font-size','9px');g.select('.domain').remove()});
+  // Axis labels
+  scSvg.append('text').attr('x',scW/2).attr('y',scH-2).attr('text-anchor','middle').attr('fill','#636366').attr('font-size','9px').text('Day Strain');
+  scSvg.append('text').attr('x',10).attr('y',scM.t-2).attr('fill','#636366').attr('font-size','9px').text('Recovery');
+  // Activity colors
+  const actTypes=[...new Set(last30.map(d=>d.activity))].slice(0,6);
+  const actColor=d3.scaleOrdinal().domain(actTypes).range([O,'#e040fb',G,B,Y,'#ff8a65']);
+  // Trend line
+  const xMean=d3.mean(last30,d=>d.strain),yMean=d3.mean(last30,d=>d.recovery);
+  let num=0,den=0;last30.forEach(d=>{num+=(d.strain-xMean)*(d.recovery-yMean);den+=(d.strain-xMean)**2});
+  const slope=den?num/den:0,intercept=yMean-slope*xMean;
+  const xExt=d3.extent(last30,d=>d.strain);
+  scg.append('line').attr('x1',scx(xExt[0])).attr('y1',scy(slope*xExt[0]+intercept)).attr('x2',scx(xExt[1])).attr('y2',scy(slope*xExt[1]+intercept)).attr('stroke','#636366').attr('stroke-width',1.5).attr('stroke-dasharray','4,3').attr('opacity',.6);
+  scg.selectAll('.sc-dot').data(last30).enter().append('circle').attr('cx',d=>scx(d.strain)).attr('cy',d=>scy(d.recovery)).attr('r',5).attr('fill',d=>actColor(d.activity)).attr('opacity',.8).attr('stroke','rgba(0,0,0,.3)').attr('stroke-width',.5)
+    .on('mouseover',(e,d)=>tt.show(e,`<strong>${d.dateStr}</strong><br>${d.activity}<br>Strain: ${d.strain.toFixed(1)}<br>Recovery: ${d.recovery}%`)).on('mouseout',tt.hide);
+  const scLeg=c3.append('div').attr('class','scatter-legend');
+  actTypes.forEach(a=>{scLeg.append('div').attr('class','scatter-legend-item').html(`<span class="scatter-legend-dot" style="background:${actColor(a)}"></span>${a}`)});
+
+  // 4. HR ZONE DONUT
+  const lastWorkout=userData.slice().reverse().find(d=>d.workout&&d.z1+d.z2+d.z3+d.z4+d.z5>0)||today;
+  const c4=app.append('div').attr('class','card');
+  c4.append('div').attr('class','card-title').html(`<span class="dot" style="background:${O}"></span>HR Zones · ${lastWorkout.activity}`);
+  const dc=c4.append('div').attr('class','donut-container');
+  const dSize=130,dStroke=16;
+  const dSvg=dc.append('svg').attr('width',dSize).attr('height',dSize);
+  const zones=[{name:'Zone 1',val:lastWorkout.z1,color:'#4fc3f7'},{name:'Zone 2',val:lastWorkout.z2,color:G},{name:'Zone 3',val:lastWorkout.z3,color:Y},{name:'Zone 4',val:lastWorkout.z4,color:O},{name:'Zone 5',val:lastWorkout.z5,color:R}];
+  const totalZ=d3.sum(zones,d=>d.val)||1;
+  const pie=d3.pie().value(d=>d.val).sort(null).padAngle(.03);
+  const arc=d3.arc().innerRadius(dSize/2-dStroke).outerRadius(dSize/2-4);
+  dSvg.append('g').attr('transform',`translate(${dSize/2},${dSize/2})`).selectAll('path').data(pie(zones)).enter().append('path').attr('d',arc).attr('fill',d=>d.data.color).attr('opacity',.85)
+    .on('mouseover',(e,d)=>tt.show(e,`${d.data.name}: ${d.data.val.toFixed(0)} min`)).on('mouseout',tt.hide);
+  dSvg.append('text').attr('x',dSize/2).attr('y',dSize/2-4).attr('text-anchor','middle').attr('fill','#fff').attr('font-size','20px').attr('font-weight','800').text(fmt(totalZ));
+  dSvg.append('text').attr('x',dSize/2).attr('y',dSize/2+12).attr('text-anchor','middle').attr('fill','#636366').attr('font-size','9px').attr('font-weight','600').text('TOTAL MIN');
+  const zl=dc.append('div').attr('class','zone-labels');
+  zones.forEach(z=>{
+    zl.append('div').attr('class','zone-row').html(`<span class="zone-bar" style="background:${z.color}"></span><span class="zone-name">${z.name}</span><span class="zone-val">${z.val.toFixed(0)}<small style="color:#636366;font-size:9px"> min</small></span>`);
+  });
+
+  // 5. WEEKLY SUMMARY CARDS
+  const c5=app.append('div').attr('class','card');
+  c5.append('div').attr('class','card-title').html(`<span class="dot" style="background:${Y}"></span>Weekly Summary`);
+  const thisWeek=userData.slice(-7),prevWeek=userData.slice(-14,-7);
+  const avg=(arr,fn)=>arr.length?d3.mean(arr,fn):0;
+  const sum=(arr,fn)=>arr.length?d3.sum(arr,fn):0;
+  const metrics=[
+    {label:'Avg Sleep',val:avg(thisWeek,d=>d.sleepH).toFixed(1)+'h',prev:avg(prevWeek,d=>d.sleepH),curr:avg(thisWeek,d=>d.sleepH),unit:'h',color:B},
+    {label:'Avg HRV',val:fmt(avg(thisWeek,d=>d.hrv)),prev:avg(prevWeek,d=>d.hrv),curr:avg(thisWeek,d=>d.hrv),unit:'ms',color:G},
+    {label:'Total Cals',val:fmt(sum(thisWeek,d=>d.cal)),prev:sum(prevWeek,d=>d.cal),curr:sum(thisWeek,d=>d.cal),unit:'',color:O},
+    {label:'Workouts',val:sum(thisWeek,d=>d.workout),prev:sum(prevWeek,d=>d.workout),curr:sum(thisWeek,d=>d.workout),unit:'',color:Y}
+  ];
+  const ws=c5.append('div').attr('class','weekly-scroll');
+  metrics.forEach(m=>{
+    const pct=m.prev?(((m.curr-m.prev)/m.prev)*100).toFixed(0):0;
+    const up=pct>=0;
+    ws.append('div').attr('class','weekly-card').html(`
+      <div class="wk-label">${m.label}</div>
+      <div class="wk-value" style="color:${m.color}">${m.val}</div>
+      <div class="wk-compare ${up?'wk-up':'wk-down'}">${up?'↑':'↓'} ${Math.abs(pct)}% vs last wk</div>
+    `);
+  });
+});
+</script>
+</body>
+</html>
